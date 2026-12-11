@@ -11,6 +11,9 @@ final class PageScriptTests: XCTestCase {
       XCTAssertTrue(script.contains("window.fetch"))
       XCTAssertTrue(script.contains("XMLHttpRequest"))
       XCTAssertTrue(script.contains("URLSearchParams"))
+      XCTAssertTrue(script.contains("hideOpenAppPrompts"))
+      XCTAssertTrue(script.contains("open instagram"))
+      XCTAssertTrue(script.contains("apps.apple.com"))
       XCTAssertTrue(script.contains("cleanfeed-style"))
       XCTAssertFalse(script.contains("/" + "*"))
 

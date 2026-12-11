@@ -6,15 +6,13 @@ import WebKit
 
 public struct FilteredWebView: UIViewRepresentable {
   private let site: Site
-  private let model: WebNavigationModel
 
-  public init(site: Site, model: WebNavigationModel) {
+  public init(site: Site) {
     self.site = site
-    self.model = model
   }
 
   public func makeCoordinator() -> Coordinator {
-    Coordinator(site: site, model: model)
+    Coordinator(site: site)
   }
 
   public func makeUIView(context: Context) -> WKWebView {
@@ -25,7 +23,6 @@ public struct FilteredWebView: UIViewRepresentable {
       forMainFrameOnly: true
     )
     userContent.addUserScript(script)
-    userContent.add(WeakScriptMessageHandler(target: context.coordinator), name: "cleanfeed")
 
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .default()
@@ -35,6 +32,9 @@ public struct FilteredWebView: UIViewRepresentable {
     configuration.userContentController = userContent
 
     let webView = WKWebView(frame: .zero, configuration: configuration)
+    webView.isOpaque = false
+    webView.backgroundColor = .systemBackground
+    webView.scrollView.backgroundColor = .systemBackground
     webView.customUserAgent = site.userAgent
     webView.allowsBackForwardNavigationGestures = true
     webView.navigationDelegate = context.coordinator
@@ -48,7 +48,6 @@ public struct FilteredWebView: UIViewRepresentable {
     )
     webView.scrollView.refreshControl = refreshControl
 
-    model.attach(webView)
     context.coordinator.attach(webView)
     loadWithContentRules(into: webView, userContent: userContent)
     return webView
@@ -72,33 +71,16 @@ public struct FilteredWebView: UIViewRepresentable {
   }
 
   @MainActor
-  public final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate,
-    WKScriptMessageHandler
-  {
+  public final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
     private let site: Site
-    private let model: WebNavigationModel
     private weak var webView: WKWebView?
-    private var observations: [NSKeyValueObservation] = []
 
-    init(site: Site, model: WebNavigationModel) {
+    init(site: Site) {
       self.site = site
-      self.model = model
     }
 
     func attach(_ webView: WKWebView) {
       self.webView = webView
-      let sync: @Sendable (WKWebView, NSKeyValueObservedChange<Bool>) -> Void = {
-        [weak self] _, _ in
-        Task { @MainActor [weak self] in
-          guard let self, let webView = self.webView else { return }
-          self.model.syncState(from: webView)
-        }
-      }
-      observations = [
-        webView.observe(\.canGoBack, options: [.initial, .new], changeHandler: sync),
-        webView.observe(\.canGoForward, options: [.initial, .new], changeHandler: sync),
-        webView.observe(\.isLoading, options: [.initial, .new], changeHandler: sync),
-      ]
     }
 
     @objc func handleRefresh(_ sender: UIRefreshControl) {
@@ -121,7 +103,6 @@ public struct FilteredWebView: UIViewRepresentable {
         return .allow
       }
       if RoutePolicy.evaluateNavigation(site: site, url: url) != .allow {
-        model.recordBlock()
         return .cancel
       }
       return .allow
@@ -134,25 +115,15 @@ public struct FilteredWebView: UIViewRepresentable {
       windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
       if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
-        if RoutePolicy.evaluateNavigation(site: site, url: url) != .allow {
-          model.recordBlock()
-        } else {
+        if RoutePolicy.evaluateNavigation(site: site, url: url) == .allow {
           webView.load(navigationAction.request)
         }
       }
       return nil
     }
 
-    public func webView(
-      _ webView: WKWebView,
-      didStartProvisionalNavigation navigation: WKNavigation?
-    ) {
-      model.syncState(from: webView)
-    }
-
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation?) {
       webView.scrollView.refreshControl?.endRefreshing()
-      model.syncState(from: webView)
     }
 
     public func webView(
@@ -161,7 +132,6 @@ public struct FilteredWebView: UIViewRepresentable {
       withError error: any Error
     ) {
       webView.scrollView.refreshControl?.endRefreshing()
-      model.syncState(from: webView)
     }
 
     public func webView(
@@ -170,30 +140,6 @@ public struct FilteredWebView: UIViewRepresentable {
       withError error: any Error
     ) {
       webView.scrollView.refreshControl?.endRefreshing()
-      model.syncState(from: webView)
     }
-
-    public func userContentController(
-      _ userContentController: WKUserContentController,
-      didReceive message: WKScriptMessage
-    ) {
-      model.recordBlock()
-    }
-  }
-}
-
-@MainActor
-private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
-  private weak var target: (any WKScriptMessageHandler)?
-
-  init(target: any WKScriptMessageHandler) {
-    self.target = target
-  }
-
-  func userContentController(
-    _ userContentController: WKUserContentController,
-    didReceive message: WKScriptMessage
-  ) {
-    target?.userContentController(userContentController, didReceive: message)
   }
 }

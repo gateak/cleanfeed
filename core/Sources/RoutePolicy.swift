@@ -8,6 +8,7 @@ public enum BlockReason: String, Equatable, Sendable {
   case instagramReelsPage
   case instagramClipsAPI
   case instagramReelsGraphQL
+  case externalAppRedirect
 }
 
 public enum Verdict: Equatable, Sendable {
@@ -16,6 +17,9 @@ public enum Verdict: Equatable, Sendable {
 }
 
 public enum RoutePolicy {
+  private static let allowedSchemes: Set<String> = ["http", "https", "about", "blob", "data"]
+  private static let appStoreHosts: Set<String> = ["apps.apple.com", "itunes.apple.com"]
+
   public static let youtubeBrowsePath = "/youtubei/v1/browse"
   public static let youtubeShortsMarker = "feshorts"
   public static let instagramGraphQLPaths = ["/graphql/query", "/api/graphql"]
@@ -30,9 +34,17 @@ public enum RoutePolicy {
   ]
 
   public static func evaluateNavigation(site: Site, url: URL) -> Verdict {
+    if let scheme = url.scheme?.lowercased(), !allowedSchemes.contains(scheme) {
+      return .block(.externalAppRedirect)
+    }
+
     guard let host = url.host?.lowercased() else {
       return .allow
     }
+    if appStoreHosts.contains(host) {
+      return .block(.externalAppRedirect)
+    }
+
     let segments = normalizedSegments(from: url)
 
     switch site {

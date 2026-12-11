@@ -102,4 +102,26 @@ final class RoutePolicyTests: XCTestCase {
       XCTAssertEqual(RoutePolicy.evaluateNavigation(site: .instagram, url: url), .allow)
     }
   }
+
+  func testBothSitesBlockExternalAppRedirectsAndAllowAboutBlank() throws {
+    let blocked = [
+      "instagram://app",
+      "youtube://watch?v=123",
+      "vnd.youtube://shorts/abc",
+      "itms-apps://itunes.apple.com/app/id389801252",
+      "https://apps.apple.com/us/app/instagram/id389801252",
+      "https://itunes.apple.com/app/id544007664",
+    ]
+    for site in Site.allCases {
+      for raw in blocked {
+        let url = try XCTUnwrap(URL(string: raw))
+        XCTAssertEqual(
+          RoutePolicy.evaluateNavigation(site: site, url: url),
+          .block(.externalAppRedirect)
+        )
+      }
+      let aboutBlank = try XCTUnwrap(URL(string: "about:blank"))
+      XCTAssertEqual(RoutePolicy.evaluateNavigation(site: site, url: aboutBlank), .allow)
+    }
+  }
 }

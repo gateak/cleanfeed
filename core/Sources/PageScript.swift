@@ -14,13 +14,9 @@ public enum PageScript {
         var bodyMarkers = \(config.bodyMarkersArrayLiteral);
         var cssText = \(config.cssLiteral);
         var selectorList = \(config.domSelectorLiteral);
-
-        function notifyBlocked(reason) {
-          try {
-            var h = window.webkit && window.webkit.messageHandlers;
-            if (h && h.cleanfeed) { h.cleanfeed.postMessage(reason); }
-          } catch (_) {}
-        }
+        var openAppPattern = "^(open app|open in app|open instagram|open youtube|" +
+          "get the app|use the app|use the instagram app|open in the app)$";
+        var openAppText = new RegExp(openAppPattern, "i");
 
         function matchesHost(hostname) {
           var lower = (hostname || "").toLowerCase();
@@ -57,9 +53,26 @@ public enum PageScript {
           return null;
         }
 
+        function isExternalAppURL(parsed) {
+          var proto = (parsed.protocol || "").toLowerCase();
+          if (
+            proto !== "http:" &&
+            proto !== "https:" &&
+            proto !== "about:" &&
+            proto !== "blob:" &&
+            proto !== "data:"
+          ) {
+            return true;
+          }
+          var host = (parsed.hostname || "").toLowerCase();
+          return host === "apps.apple.com" || host === "itunes.apple.com";
+        }
+
         function isBlockedURL(raw) {
           var parsed = parseURL(raw);
-          if (!parsed || !matchesHost(parsed.hostname)) { return false; }
+          if (!parsed) { return false; }
+          if (isExternalAppURL(parsed)) { return true; }
+          if (!matchesHost(parsed.hostname)) { return false; }
           var p = parsed.pathname.toLowerCase();
           for (var i = 0; i < pathRules.length; i++) {
             if (pathRules[i].test(p)) { return true; }
@@ -108,20 +121,42 @@ public enum PageScript {
           target.appendChild(style);
         }
 
-        function hideDynamicElements() {
-          injectStyle();
-          if (!selectorList) { return; }
-          var nodes = document.querySelectorAll(selectorList);
-          for (var i = 0; i < nodes.length; i++) {
-            if (nodes[i].style.display !== "none") {
-              nodes[i].style.setProperty("display", "none", "important");
+        function hideOpenAppPrompts() {
+          var controls = document.querySelectorAll("a, button");
+          for (var i = 0; i < controls.length; i++) {
+            var el = controls[i];
+            if (el.style.display === "none") { continue; }
+            var label = (el.textContent || "").replace(/\\s+/g, " ").trim();
+            if (!openAppText.test(label)) { continue; }
+            el.style.setProperty("display", "none", "important");
+            var parent = el.parentElement;
+            if (parent && parent.style.display !== "none") {
+              var hasMain = parent.querySelector("main, nav, input, form, article, video");
+              if (!hasMain) {
+                var rect = parent.getBoundingClientRect();
+                if (rect.height > 0 && rect.height <= 90) {
+                  parent.style.setProperty("display", "none", "important");
+                }
+              }
             }
           }
         }
 
+        function hideDynamicElements() {
+          injectStyle();
+          if (selectorList) {
+            var nodes = document.querySelectorAll(selectorList);
+            for (var i = 0; i < nodes.length; i++) {
+              if (nodes[i].style.display !== "none") {
+                nodes[i].style.setProperty("display", "none", "important");
+              }
+            }
+          }
+          hideOpenAppPrompts();
+        }
+
         function guardLocation() {
           if (isBlockedURL(window.location.href)) {
-            notifyBlocked("navigation");
             window.location.replace("/");
           }
         }
@@ -129,7 +164,6 @@ public enum PageScript {
         var origPush = history.pushState;
         history.pushState = function(state, title, url) {
           if (url && isBlockedURL(url)) {
-            notifyBlocked("navigation");
             return;
           }
           return origPush.apply(this, arguments);
@@ -138,7 +172,6 @@ public enum PageScript {
         var origReplace = history.replaceState;
         history.replaceState = function(state, title, url) {
           if (url && isBlockedURL(url)) {
-            notifyBlocked("navigation");
             return;
           }
           return origReplace.apply(this, arguments);
@@ -153,7 +186,6 @@ public enum PageScript {
           if (href && isBlockedURL(href)) {
             event.preventDefault();
             event.stopPropagation();
-            notifyBlocked("link");
           }
         }, true);
 
@@ -163,7 +195,6 @@ public enum PageScript {
             var url = resolveFetchURL(input);
             var body = init ? init.body : null;
             if (isBlockedURL(url) || isBlockedBody(url, body)) {
-              notifyBlocked("api");
               return Promise.resolve(emptyJSONResponse());
             }
             if (
@@ -176,7 +207,6 @@ public enum PageScript {
               var self = this;
               return input.clone().text().then(function(text) {
                 if (hasBlockedMarker(text)) {
-                  notifyBlocked("api");
                   return emptyJSONResponse();
                 }
                 return origFetch.apply(self, args);
@@ -198,7 +228,6 @@ public enum PageScript {
         XMLHttpRequest.prototype.send = function(body) {
           var targetUrl = this.__cleanfeedUrl || "";
           if (isBlockedURL(targetUrl) || isBlockedBody(targetUrl, body)) {
-            notifyBlocked("api");
             try {
               Object.defineProperty(this, "readyState", { value: 4, configurable: true });
               Object.defineProperty(this, "status", { value: 200, configurable: true });
@@ -234,25 +263,34 @@ public enum PageScript {
   }
 
   private static func siteConfig(for site: Site) -> SiteConfig {
+    let sharedAppCSS = [
+      "a[href^=\"instagram:\"]",
+      "a[href^=\"youtube:\"]",
+      "a[href^=\"vnd.youtube:\"]",
+      "a[href^=\"itms-apps\"]",
+      "a[href*=\"apps.apple.com\"]",
+      "a[href*=\"itunes.apple.com\"]",
+    ]
     switch site {
     case .youtube:
-      let css = [
-        "ytm-reel-shelf-renderer",
-        "ytd-reel-shelf-renderer",
-        "ytm-shorts-lockup-view-model",
-        "ytm-shorts-lockup-view-model-v2",
-        "ytd-rich-section-renderer:has(ytd-reel-shelf-renderer)",
-        "ytm-rich-section-renderer:has(ytm-reel-shelf-renderer)",
-        "ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model)",
-        "ytm-pivot-bar-item-renderer:has(.pivot-shorts)",
-        "ytm-pivot-bar-item-renderer[tab-identifier=\"FEshorts\"]",
-        "ytd-mini-guide-entry-renderer[aria-label=\"Shorts\"]",
-        "a[href^=\"/shorts\"]",
-        "a[href*=\"/shorts/\"]",
-        "a[href$=\"/shorts\"]",
-        "ytm-mealbar-promo-renderer",
-        ".mobile-topbar-header-open-app-button",
-      ].joined(separator: ",")
+      let css =
+        (sharedAppCSS + [
+          "ytm-reel-shelf-renderer",
+          "ytd-reel-shelf-renderer",
+          "ytm-shorts-lockup-view-model",
+          "ytm-shorts-lockup-view-model-v2",
+          "ytd-rich-section-renderer:has(ytd-reel-shelf-renderer)",
+          "ytm-rich-section-renderer:has(ytm-reel-shelf-renderer)",
+          "ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model)",
+          "ytm-pivot-bar-item-renderer:has(.pivot-shorts)",
+          "ytm-pivot-bar-item-renderer[tab-identifier=\"FEshorts\"]",
+          "ytd-mini-guide-entry-renderer[aria-label=\"Shorts\"]",
+          "a[href^=\"/shorts\"]",
+          "a[href*=\"/shorts/\"]",
+          "a[href$=\"/shorts\"]",
+          "ytm-mealbar-promo-renderer",
+          ".mobile-topbar-header-open-app-button",
+        ]).joined(separator: ",")
       let selectors = [
         "ytm-reel-shelf-renderer",
         "ytd-reel-shelf-renderer",
@@ -272,18 +310,19 @@ public enum PageScript {
         domSelectorLiteral: jsonString(selectors)
       )
     case .instagram:
-      let css = [
-        "a[href=\"/reels/\"]",
-        "a[href^=\"/reels/\"]",
-        "a[href^=\"/reel/\"]",
-        "a[href*=\"/reel/\"]",
-        "a[href*=\"/reels/\"]",
-        "a[href$=\"/reels\"]",
-        "a[href$=\"/reel\"]",
-        "[aria-label=\"Reels\"]",
-        "[aria-label=\"Open app\"]",
-        "[data-testid=\"open-in-app-banner\"]",
-      ].joined(separator: ",")
+      let css =
+        (sharedAppCSS + [
+          "a[href=\"/reels/\"]",
+          "a[href^=\"/reels/\"]",
+          "a[href^=\"/reel/\"]",
+          "a[href*=\"/reel/\"]",
+          "a[href*=\"/reels/\"]",
+          "a[href$=\"/reels\"]",
+          "a[href$=\"/reel\"]",
+          "[aria-label=\"Reels\"]",
+          "[aria-label=\"Open app\"]",
+          "[data-testid=\"open-in-app-banner\"]",
+        ]).joined(separator: ",")
       let selectors = [
         "a[href=\"/reels/\"]",
         "a[href^=\"/reels/\"]",
