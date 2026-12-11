@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")" || exit 2
+
+for tool in swift xcodegen xcodebuild python3; do
+  command -v "$tool" >/dev/null || { echo "check cannot run: $tool is not on PATH" >&2; exit 2; }
+done
+
+SWIFT_PATHS=(core shell youtube instagram Package.swift)
+
+run_format() {
+  local failed=0
+  while IFS= read -r -d '' file; do
+    if ! diff -u "$file" <(swift format format --configuration .swift-format "$file"); then
+      failed=1
+    fi
+  done < <(find core shell youtube instagram -name '*.swift' -print0; printf 'Package.swift\0')
+
+  if [ "$failed" -ne 0 ]; then
+    echo "format failed. Run: swift format format -i --configuration .swift-format -r core shell youtube instagram Package.swift" >&2
+    return 1
+  fi
+}
+
+run_lint() {
+  python3 - <<'PY' || return 1
+import pathlib
+import re
+import sys
+
+errors = []
+forbidden = re.compile(r"\b(TODO|FIXME|HACK)\b|swift-format-ignore|swiftlint:disable")
+
+files = sorted(
+    [p for root in ("core", "shell", "youtube", "instagram") for p in pathlib.Path(root).rglob("*.swift")]
+    + [pathlib.Path("Package.swift")]
+)
+
+for path in files:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    if not lines:
+        errors.append(f"{path}: file is empty")
+        continue
+
+    if path.name == "Package.swift":
+        if not lines[0].startswith("// swift-tools-version:"):
+            errors.append(f"{path}:1: expected swift-tools-version header")
+        if len(lines) < 2 or not lines[1].startswith("// ") or not lines[1].endswith("."):
+            errors.append(f"{path}:2: expected one-sentence comment ending with '.'")
+        body_start = 2
+    else:
+        if not lines[0].startswith("// ") or not lines[0].endswith("."):
+            errors.append(f"{path}:1: expected one-sentence comment ending with '.'")
+        body_start = 1
+
+    for idx, line in enumerate(lines[body_start:], start=body_start + 1):
+        stripped = line.lstrip()
+        if stripped.startswith("//") or stripped.startswith("/*"):
+            errors.append(f"{path}:{idx}: extra comment is not permitted")
+
+    for idx, line in enumerate(lines, start=1):
+        if "/*" in line or "*/" in line:
+            errors.append(f"{path}:{idx}: block comment is not permitted")
+        if forbidden.search(line):
+            errors.append(f"{path}:{idx}: forbidden marker or suppression found")
+
+if errors:
+    for err in errors:
+        print(err, file=sys.stderr)
+    sys.exit(1)
+PY
+
+  swift format lint --strict --configuration .swift-format --recursive "${SWIFT_PATHS[@]}" || return 1
+}
+
+run_test() {
+  swift test -Xswiftc -warnings-as-errors || return 1
+}
+
+run_build() {
+  xcodegen generate --spec project.yml >/dev/null || return 1
+  for scheme in CleanTube CleanGram; do
+    xcodebuild \
+      -project CleanFeed.xcodeproj \
+      -scheme "$scheme" \
+      -sdk iphonesimulator \
+      -destination 'generic/platform=iOS Simulator' \
+      CODE_SIGNING_ALLOWED=NO \
+      SWIFT_TREAT_WARNINGS_AS_ERRORS=YES \
+      build -quiet || return 1
+  done
+}
+
+steps=("$@")
+[ "${#steps[@]}" -gt 0 ] || steps=(format lint test build)
+
+for step in "${steps[@]}"; do
+  case "$step" in
+    format) run_format ;;
+    lint) run_lint ;;
+    test) run_test ;;
+    build) run_build ;;
+    *)
+      echo "check cannot run: $step is not a step. The steps are format, lint, test, and build." >&2
+      exit 2
+      ;;
+  esac || { echo "$step failed" >&2; exit 1; }
+  echo "$step ok"
+done

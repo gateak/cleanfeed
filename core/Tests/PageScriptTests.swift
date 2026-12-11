@@ -1,0 +1,34 @@
+// Validates generated JavaScript page scripts for both sites.
+import Core
+import XCTest
+
+final class PageScriptTests: XCTestCase {
+  func testScriptsContainHooksAndNoComments() {
+    for site in Site.allCases {
+      let script = PageScript.source(for: site)
+      XCTAssertTrue(script.contains("history.pushState"))
+      XCTAssertTrue(script.contains("history.replaceState"))
+      XCTAssertTrue(script.contains("window.fetch"))
+      XCTAssertTrue(script.contains("XMLHttpRequest"))
+      XCTAssertTrue(script.contains("URLSearchParams"))
+      XCTAssertTrue(script.contains("cleanfeed-style"))
+      XCTAssertFalse(script.contains("/" + "*"))
+
+      for line in script.split(separator: "\n") {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        XCTAssertFalse(trimmed.hasPrefix("//"))
+      }
+    }
+  }
+
+  func testSiteSpecificMarkersArePresent() {
+    let youtube = PageScript.source(for: .youtube)
+    XCTAssertTrue(youtube.contains("ytm-reel-shelf-renderer"))
+    XCTAssertTrue(youtube.contains(RoutePolicy.youtubeShortsMarker))
+
+    let instagram = PageScript.source(for: .instagram)
+    XCTAssertTrue(instagram.contains("polarisclips"))
+    XCTAssertTrue(instagram.contains(#"a[href*=\"\/reels\/\"]"#))
+    XCTAssertTrue(instagram.contains("aria-label=\\\"Reels\\\""))
+  }
+}

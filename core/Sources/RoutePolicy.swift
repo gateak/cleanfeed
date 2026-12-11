@@ -1,0 +1,121 @@
+// Evaluates navigation URLs and API requests against per-site block rules.
+import Foundation
+
+public enum BlockReason: String, Equatable, Sendable {
+  case youtubeShortsPage
+  case youtubeReelAPI
+  case youtubeShortsBrowse
+  case instagramReelsPage
+  case instagramClipsAPI
+  case instagramReelsGraphQL
+}
+
+public enum Verdict: Equatable, Sendable {
+  case allow
+  case block(BlockReason)
+}
+
+public enum RoutePolicy {
+  public static let youtubeBrowsePath = "/youtubei/v1/browse"
+  public static let youtubeShortsMarker = "feshorts"
+  public static let instagramGraphQLPaths = ["/graphql/query", "/api/graphql"]
+  public static let instagramGraphQLMarkers = [
+    "polarisclips",
+    "clipstab",
+    "reelstab",
+    "clips_home",
+    "xdt_api__v1__clips__home_connection",
+    "clips_tab_desktop",
+    "usepolarisclips",
+  ]
+
+  public static func evaluateNavigation(site: Site, url: URL) -> Verdict {
+    guard let host = url.host?.lowercased() else {
+      return .allow
+    }
+    let segments = normalizedSegments(from: url)
+
+    switch site {
+    case .youtube:
+      return evaluateYouTubeNavigation(host: host, segments: segments)
+    case .instagram:
+      return evaluateInstagramNavigation(host: host, segments: segments)
+    }
+  }
+
+  public static func evaluateRequest(site: Site, url: URL, body: String?) -> Verdict {
+    let navigationVerdict = evaluateNavigation(site: site, url: url)
+    if navigationVerdict != .allow {
+      return navigationVerdict
+    }
+
+    guard let host = url.host?.lowercased(), let body else {
+      return .allow
+    }
+    let path = normalizedPath(from: url)
+    let lowerBody = body.lowercased()
+
+    switch site {
+    case .youtube:
+      if isYouTubeHost(host), path == youtubeBrowsePath,
+        lowerBody.contains(youtubeShortsMarker)
+      {
+        return .block(.youtubeShortsBrowse)
+      }
+      return .allow
+    case .instagram:
+      if isInstagramHost(host), instagramGraphQLPaths.contains(path),
+        instagramGraphQLMarkers.contains(where: { lowerBody.contains($0) })
+      {
+        return .block(.instagramReelsGraphQL)
+      }
+      return .allow
+    }
+  }
+
+  private static func evaluateYouTubeNavigation(host: String, segments: [String]) -> Verdict {
+    guard isYouTubeHost(host) else {
+      return .allow
+    }
+    if segments.first == "shorts" {
+      return .block(.youtubeShortsPage)
+    }
+    if segments.starts(with: ["youtubei", "v1", "reel"]) {
+      return .block(.youtubeReelAPI)
+    }
+    return .allow
+  }
+
+  private static func evaluateInstagramNavigation(host: String, segments: [String]) -> Verdict {
+    guard isInstagramHost(host) else {
+      return .allow
+    }
+    if segments.first == "reel" || segments.first == "reels" {
+      return .block(.instagramReelsPage)
+    }
+    if segments.count >= 2, segments[1] == "reel" || segments[1] == "reels" {
+      return .block(.instagramReelsPage)
+    }
+    if segments.starts(with: ["api", "v1", "clips"]) {
+      return .block(.instagramClipsAPI)
+    }
+    return .allow
+  }
+
+  private static func normalizedSegments(from url: URL) -> [String] {
+    url.path.split(separator: "/").map { $0.lowercased() }
+  }
+
+  private static func normalizedPath(from url: URL) -> String {
+    let joined = normalizedSegments(from: url).joined(separator: "/")
+    return "/\(joined)"
+  }
+
+  private static func isYouTubeHost(_ host: String) -> Bool {
+    host == "youtube.com" || host.hasSuffix(".youtube.com")
+  }
+
+  private static func isInstagramHost(_ host: String) -> Bool {
+    host == "instagram.com" || host.hasSuffix(".instagram.com")
+  }
+}
