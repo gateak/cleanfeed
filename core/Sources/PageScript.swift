@@ -4,6 +4,7 @@ import Foundation
 public enum PageScript {
   public static func source(for site: Site) -> String {
     let config = siteConfig(for: site)
+    let quotaSnippet = site == .instagram ? instagramQuotaScript() : ""
     return """
       (function() {
         if (window.__cleanfeedInstalled) { return; }
@@ -19,6 +20,8 @@ public enum PageScript {
         var openAppText = new RegExp(openAppPattern, "i");
         var activeVideo = null;
         var shouldKeepPlaying = false;
+        var onRouteChanged = function() {};
+        var isQuotaBlockedRequest = function() { return false; };
 
         try {
           Object.defineProperty(document, "hidden", {
@@ -210,7 +213,9 @@ public enum PageScript {
           if (url && isBlockedURL(url)) {
             return;
           }
-          return origPush.apply(this, arguments);
+          var out = origPush.apply(this, arguments);
+          onRouteChanged();
+          return out;
         };
 
         var origReplace = history.replaceState;
@@ -218,10 +223,15 @@ public enum PageScript {
           if (url && isBlockedURL(url)) {
             return;
           }
-          return origReplace.apply(this, arguments);
+          var out = origReplace.apply(this, arguments);
+          onRouteChanged();
+          return out;
         };
 
-        window.addEventListener("popstate", guardLocation);
+        window.addEventListener("popstate", function() {
+          guardLocation();
+          onRouteChanged();
+        });
 
         document.addEventListener("click", function(event) {
           var el = event.target && event.target.closest ? event.target.closest("a[href]") : null;
@@ -238,7 +248,7 @@ public enum PageScript {
           window.fetch = function(input, init) {
             var url = resolveFetchURL(input);
             var body = init ? init.body : null;
-            if (isBlockedURL(url) || isBlockedBody(url, body)) {
+            if (isBlockedURL(url) || isBlockedBody(url, body) || isQuotaBlockedRequest(url, body)) {
               return Promise.resolve(emptyJSONResponse());
             }
             if (
@@ -250,7 +260,7 @@ public enum PageScript {
               var args = arguments;
               var self = this;
               return input.clone().text().then(function(text) {
-                if (hasBlockedMarker(text)) {
+                if (hasBlockedMarker(text) || isQuotaBlockedRequest(url, text)) {
                   return emptyJSONResponse();
                 }
                 return origFetch.apply(self, args);
@@ -271,7 +281,11 @@ public enum PageScript {
         var origSend = XMLHttpRequest.prototype.send;
         XMLHttpRequest.prototype.send = function(body) {
           var targetUrl = this.__cleanfeedUrl || "";
-          if (isBlockedURL(targetUrl) || isBlockedBody(targetUrl, body)) {
+          if (
+            isBlockedURL(targetUrl) ||
+            isBlockedBody(targetUrl, body) ||
+            isQuotaBlockedRequest(targetUrl, body)
+          ) {
             try {
               Object.defineProperty(this, "readyState", { value: 4, configurable: true });
               Object.defineProperty(this, "status", { value: 200, configurable: true });
@@ -286,15 +300,261 @@ public enum PageScript {
           return origSend.apply(this, arguments);
         };
 
+      \(quotaSnippet)
         guardLocation();
         injectStyle();
         if (document.documentElement) {
           var observer = new MutationObserver(hideDynamicElements);
           observer.observe(document.documentElement, { childList: true, subtree: true });
         }
-        document.addEventListener("DOMContentLoaded", hideDynamicElements);
+        document.addEventListener("DOMContentLoaded", function() {
+          hideDynamicElements();
+          onRouteChanged();
+        });
       })();
       """
+  }
+
+  private static func instagramQuotaScript() -> String {
+    """
+        var quotaState = { viewedCount: 0, limit: \(PostQuota.instagramHourlyLimit), locked: false, unlockInSeconds: 0, updatedAt: Date.now() };
+        var seenPosts = {};
+        var pendingTimers = {};
+        var observedArticles = typeof WeakSet !== "undefined" ? new WeakSet() : null;
+        var exemptPattern = /^\\/(direct|stories|accounts|challenge|oauth)(\\/|$)/i;
+        var directPostPattern = /^\\/(?:[^\\/]+\\/)?(?:p|tv)\\/([^\\/]+)/i;
+        var quotaFeedPathPattern = /^\\/api\\/v1\\/(feed\\/timeline|discover\\/topical_explore)/i;
+        var quotaMarkers = ["feedtimeline", "polarisfeed", "exploregrid", "topical_explore"];
+        var skipAuthorPattern = /^\\/(p|tv|explore|reels?|stories|direct|accounts)(\\/|$)/i;
+        var articleObserver = null;
+        var countdownTimer = null;
+
+        function isQuotaExemptPath(pathname) {
+          return exemptPattern.test(pathname || "");
+        }
+
+        function postQuotaEvent(postId) {
+          if (!postId || seenPosts[postId]) { return; }
+          seenPosts[postId] = true;
+          try {
+            var h = window.webkit && window.webkit.messageHandlers;
+            if (h && h.cleanfeedQuota) {
+              h.cleanfeedQuota.postMessage({ id: postId });
+            }
+          } catch (_) {}
+        }
+
+        function remainingMinutes() {
+          var elapsed = (Date.now() - quotaState.updatedAt) / 1000;
+          var left = Math.max(0, quotaState.unlockInSeconds - elapsed);
+          return Math.max(1, Math.ceil(left / 60));
+        }
+
+        function ensureLockOverlay() {
+          var el = document.getElementById("cleanfeed-quota-lock");
+          if (el) { return el; }
+          var host = document.body || document.documentElement;
+          if (!host) { return null; }
+          el = document.createElement("div");
+          el.id = "cleanfeed-quota-lock";
+          el.style.cssText = [
+            "position:fixed",
+            "inset:0",
+            "z-index:2147483647",
+            "display:flex",
+            "align-items:center",
+            "justify-content:center",
+            "padding:24px",
+            "color-scheme:light dark",
+            "background:Canvas",
+            "color:CanvasText",
+            "font-family:-apple-system,BlinkMacSystemFont,sans-serif",
+            "text-align:center"
+          ].join(";");
+          var card = document.createElement("div");
+          card.style.cssText = "max-width:320px;width:100%;";
+          var title = document.createElement("h1");
+          title.textContent = "Hourly limit reached";
+          title.style.cssText = "font-size:22px;font-weight:700;margin:0 0 10px 0;";
+          var summary = document.createElement("p");
+          summary.id = "cleanfeed-quota-summary";
+          summary.style.cssText = "font-size:15px;opacity:0.75;margin:0 0 8px 0;line-height:1.4;";
+          var countdown = document.createElement("p");
+          countdown.id = "cleanfeed-quota-timer";
+          countdown.style.cssText = "font-size:15px;font-weight:600;margin:0 0 22px 0;";
+          var link = document.createElement("a");
+          link.href = "/direct/inbox/";
+          link.textContent = "Open Messages";
+          link.style.cssText = [
+            "display:inline-block",
+            "padding:12px 22px",
+            "border-radius:999px",
+            "background:CanvasText",
+            "color:Canvas",
+            "font-size:15px",
+            "font-weight:600",
+            "text-decoration:none"
+          ].join(";");
+          card.appendChild(title);
+          card.appendChild(summary);
+          card.appendChild(countdown);
+          card.appendChild(link);
+          el.appendChild(card);
+          host.appendChild(el);
+          return el;
+        }
+
+        function pauseActiveMedia() {
+          var videos = document.querySelectorAll("video");
+          for (var i = 0; i < videos.length; i++) {
+            if (!videos[i].paused) {
+              videos[i].pause();
+            }
+          }
+        }
+
+        function syncQuotaOverlay() {
+          var existing = document.getElementById("cleanfeed-quota-lock");
+          var shouldLock = quotaState.locked && !isQuotaExemptPath(window.location.pathname);
+          if (!shouldLock) {
+            if (existing) { existing.remove(); }
+            if (countdownTimer) {
+              clearInterval(countdownTimer);
+              countdownTimer = null;
+            }
+            return;
+          }
+          pauseActiveMedia();
+          var overlay = ensureLockOverlay();
+          if (!overlay) { return; }
+          var summary = document.getElementById("cleanfeed-quota-summary");
+          var timerEl = document.getElementById("cleanfeed-quota-timer");
+          if (summary) {
+            summary.textContent = quotaState.viewedCount + " of " + quotaState.limit +
+              " posts viewed in the last hour.";
+          }
+          if (timerEl) {
+            timerEl.textContent = "Unlocks in " + remainingMinutes() + " min";
+          }
+          if (!countdownTimer) {
+            countdownTimer = setInterval(syncQuotaOverlay, 15000);
+          }
+        }
+
+        window.__cleanfeedSetQuota = function(state) {
+          if (!state) { return; }
+          quotaState = {
+            viewedCount: Number(state.viewedCount || 0),
+            limit: Number(state.limit || \(PostQuota.instagramHourlyLimit)),
+            locked: Boolean(state.locked),
+            unlockInSeconds: Number(state.unlockInSeconds || 0),
+            updatedAt: Date.now()
+          };
+          syncQuotaOverlay();
+        };
+
+        isQuotaBlockedRequest = function(rawUrl, body) {
+          if (!quotaState.locked || isQuotaExemptPath(window.location.pathname)) { return false; }
+          var parsed = parseURL(rawUrl);
+          if (!parsed || !matchesHost(parsed.hostname)) { return false; }
+          if (quotaFeedPathPattern.test(parsed.pathname)) { return true; }
+          var text = extractBodyText(body);
+          if (!text || !isBlockedAPIPath(rawUrl)) { return false; }
+          var lower = text.toLowerCase();
+          for (var i = 0; i < quotaMarkers.length; i++) {
+            if (lower.indexOf(quotaMarkers[i]) !== -1) { return true; }
+          }
+          return false;
+        };
+
+        function extractPostId(article) {
+          var postLink = article.querySelector("a[href*=\\"/p/\\"], a[href*=\\"/tv/\\"]");
+          if (postLink) {
+            var parsedLink = parseURL(postLink.getAttribute("href"));
+            if (parsedLink) {
+              return parsedLink.pathname.toLowerCase().replace(/\\/+$/, "");
+            }
+          }
+          var timeEl = article.querySelector("time[datetime]");
+          var dt = timeEl ? (timeEl.getAttribute("datetime") || "") : "";
+          var links = article.querySelectorAll("a[href^=\\"/\\"]");
+          for (var i = 0; i < links.length; i++) {
+            var href = links[i].getAttribute("href") || "";
+            if (!skipAuthorPattern.test(href) && dt) {
+              return href.toLowerCase().replace(/\\/+$/, "") + "@" + dt;
+            }
+          }
+          var media = article.querySelector("img[src], video[src]");
+          if (media) {
+            var parsedMedia = parseURL(media.getAttribute("src"));
+            if (parsedMedia) {
+              return parsedMedia.pathname;
+            }
+          }
+          return "";
+        }
+
+        function ensureArticleObserver() {
+          if (articleObserver || typeof IntersectionObserver !== "function") { return; }
+          articleObserver = new IntersectionObserver(function(entries) {
+            if (quotaState.locked || isQuotaExemptPath(window.location.pathname)) { return; }
+            for (var i = 0; i < entries.length; i++) {
+              var entry = entries[i];
+              var postId = extractPostId(entry.target);
+              if (!postId || seenPosts[postId]) { continue; }
+              if (entry.isIntersecting && entry.intersectionRatio >= 0.5) {
+                if (!pendingTimers[postId]) {
+                  pendingTimers[postId] = setTimeout((function(id) {
+                    return function() {
+                      delete pendingTimers[id];
+                      if (!quotaState.locked && !isQuotaExemptPath(window.location.pathname)) {
+                        postQuotaEvent(id);
+                      }
+                    };
+                  })(postId), 500);
+                }
+              } else if (pendingTimers[postId]) {
+                clearTimeout(pendingTimers[postId]);
+                delete pendingTimers[postId];
+              }
+            }
+          }, { threshold: 0.5 });
+        }
+
+        function scanArticles() {
+          if (quotaState.locked || isQuotaExemptPath(window.location.pathname)) { return; }
+          ensureArticleObserver();
+          if (!articleObserver) { return; }
+          var articles = document.querySelectorAll("article");
+          for (var i = 0; i < articles.length; i++) {
+            var article = articles[i];
+            if (observedArticles && observedArticles.has(article)) { continue; }
+            if (observedArticles) { observedArticles.add(article); }
+            articleObserver.observe(article);
+          }
+        }
+
+        function countDirectPostIfNeeded() {
+          var p = window.location.pathname;
+          if (isQuotaExemptPath(p)) { return; }
+          var match = directPostPattern.exec(p);
+          if (match && match[1]) {
+            postQuotaEvent("/p/" + match[1].toLowerCase());
+          }
+        }
+
+        onRouteChanged = function() {
+          syncQuotaOverlay();
+          countDirectPostIfNeeded();
+          scanArticles();
+        };
+
+        if (document.documentElement) {
+          var quotaDomObserver = new MutationObserver(scanArticles);
+          quotaDomObserver.observe(document.documentElement, { childList: true, subtree: true });
+        }
+        onRouteChanged();
+    """
   }
 
   private struct SiteConfig {

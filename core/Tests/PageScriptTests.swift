@@ -31,10 +31,15 @@ final class PageScriptTests: XCTestCase {
     let youtube = PageScript.source(for: .youtube)
     XCTAssertTrue(youtube.contains("ytm-reel-shelf-renderer"))
     XCTAssertTrue(youtube.contains(RoutePolicy.youtubeShortsMarker))
+    XCTAssertFalse(youtube.contains("cleanfeed-quota-lock"))
 
     let instagram = PageScript.source(for: .instagram)
     XCTAssertTrue(instagram.contains("polarisclips"))
     XCTAssertTrue(instagram.contains(#"a[href*=\"\/reels\/\"]"#))
     XCTAssertTrue(instagram.contains("aria-label=\\\"Reels\\\""))
+    XCTAssertTrue(instagram.contains("IntersectionObserver"))
+    XCTAssertTrue(instagram.contains("cleanfeedQuota"))
+    XCTAssertTrue(instagram.contains("__cleanfeedSetQuota"))
+    XCTAssertTrue(instagram.contains("cleanfeed-quota-lock"))
   }
 }

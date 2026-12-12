@@ -4,3 +4,5 @@ DerivedData/
 CleanFeed.xcodeproj/
 Local.xcconfig
 .DS_Store
+.agents/
+.claude/

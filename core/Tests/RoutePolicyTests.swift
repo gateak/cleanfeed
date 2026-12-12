@@ -124,4 +124,32 @@ final class RoutePolicyTests: XCTestCase {
       XCTAssertEqual(RoutePolicy.evaluateNavigation(site: site, url: aboutBlank), .allow)
     }
   }
+
+  func testInstagramQuotaExemptPathsAndExploreLock() throws {
+    let exempt = [
+      "https://www.instagram.com/direct/inbox/",
+      "https://www.instagram.com/direct/t/123/",
+      "https://www.instagram.com/stories/nasa/123/",
+      "https://www.instagram.com/accounts/login/",
+    ]
+    for raw in exempt {
+      let url = try XCTUnwrap(URL(string: raw))
+      XCTAssertTrue(RoutePolicy.isInstagramQuotaExempt(url: url))
+      XCTAssertEqual(
+        RoutePolicy.evaluateNavigation(site: .instagram, url: url, isQuotaLocked: true),
+        .allow
+      )
+    }
+
+    let explore = try XCTUnwrap(URL(string: "https://www.instagram.com/explore/"))
+    XCTAssertFalse(RoutePolicy.isInstagramQuotaExempt(url: explore))
+    XCTAssertEqual(
+      RoutePolicy.evaluateNavigation(site: .instagram, url: explore, isQuotaLocked: false),
+      .allow
+    )
+    XCTAssertEqual(
+      RoutePolicy.evaluateNavigation(site: .instagram, url: explore, isQuotaLocked: true),
+      .block(.instagramQuotaExceeded)
+    )
+  }
 }
