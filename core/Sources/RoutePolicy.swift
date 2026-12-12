@@ -39,6 +39,15 @@ public enum RoutePolicy {
     "xdt_api__v1__clips__home_connection",
     "clips_tab_desktop",
     "usepolarisclips",
+    "xdt_api__v1__clips",
+    "clips_chain",
+    "chained_clips",
+    "clipsviewer",
+    "clips_connected",
+    "clips_discover",
+    "clips_feed",
+    "clips_audio",
+    "polaris_clips",
   ]
 
   public static func isInstagramQuotaExempt(url: URL) -> Bool {

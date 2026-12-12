@@ -32,14 +32,19 @@ final class PageScriptTests: XCTestCase {
     XCTAssertTrue(youtube.contains("ytm-reel-shelf-renderer"))
     XCTAssertTrue(youtube.contains(RoutePolicy.youtubeShortsMarker))
     XCTAssertFalse(youtube.contains("cleanfeed-quota-lock"))
+    XCTAssertFalse(youtube.contains("lockReelScrollers"))
 
     let instagram = PageScript.source(for: .instagram)
     XCTAssertTrue(instagram.contains("polarisclips"))
+    XCTAssertTrue(instagram.contains("xdt_api__v1__clips"))
     XCTAssertTrue(instagram.contains(#"a[href*=\"\/reels\/\"]"#))
     XCTAssertTrue(instagram.contains("aria-label=\\\"Reels\\\""))
     XCTAssertTrue(instagram.contains("IntersectionObserver"))
     XCTAssertTrue(instagram.contains("cleanfeedQuota"))
     XCTAssertTrue(instagram.contains("__cleanfeedSetQuota"))
     XCTAssertTrue(instagram.contains("cleanfeed-quota-lock"))
+    XCTAssertTrue(instagram.contains("lockReelScrollers"))
+    XCTAssertTrue(instagram.contains("scrollSnapType"))
+    XCTAssertTrue(instagram.contains("data-cleanfeed-reel-lock"))
   }
 }

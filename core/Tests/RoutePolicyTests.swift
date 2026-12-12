@@ -76,14 +76,31 @@ final class RoutePolicyTests: XCTestCase {
 
     let graphURL = try XCTUnwrap(URL(string: "https://www.instagram.com/graphql/query"))
     let reelsQuery = "fb_api_req_friendly_name=PolarisClipsTabRootQuery&variables=%7B%7D"
+    let chainedQuery =
+      "fb_api_req_friendly_name=PolarisClipsViewerQuery&doc=xdt_api__v1__clips__chained_clips"
     let feedQuery = "fb_api_req_friendly_name=PolarisHomeFeedPaginationQuery&variables=%7B%7D"
+    let storiesQuery =
+      "fb_api_req_friendly_name=PolarisStoriesV3ReelPageGalleryQuery&variables=%7B%7D"
+    let dmQuery = "fb_api_req_friendly_name=PolarisDirectInboxQuery&variables=%7B%7D"
 
     XCTAssertEqual(
       RoutePolicy.evaluateRequest(site: .instagram, url: graphURL, body: reelsQuery),
       .block(.instagramReelsGraphQL)
     )
     XCTAssertEqual(
+      RoutePolicy.evaluateRequest(site: .instagram, url: graphURL, body: chainedQuery),
+      .block(.instagramReelsGraphQL)
+    )
+    XCTAssertEqual(
       RoutePolicy.evaluateRequest(site: .instagram, url: graphURL, body: feedQuery),
+      .allow
+    )
+    XCTAssertEqual(
+      RoutePolicy.evaluateRequest(site: .instagram, url: graphURL, body: storiesQuery),
+      .allow
+    )
+    XCTAssertEqual(
+      RoutePolicy.evaluateRequest(site: .instagram, url: graphURL, body: dmQuery),
       .allow
     )
   }
