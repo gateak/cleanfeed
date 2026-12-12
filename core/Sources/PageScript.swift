@@ -317,7 +317,13 @@ public enum PageScript {
 
   private static func instagramQuotaScript() -> String {
     """
-        var quotaState = { viewedCount: 0, limit: \(PostQuota.instagramHourlyLimit), locked: false, unlockInSeconds: 0, updatedAt: Date.now() };
+        var quotaState = {
+          viewedCount: 0,
+          limit: \(PostQuota.instagramDailyLimit),
+          locked: false,
+          unlockInSeconds: 0,
+          updatedAt: Date.now()
+        };
         var seenPosts = {};
         var pendingTimers = {};
         var observedArticles = typeof WeakSet !== "undefined" ? new WeakSet() : null;
@@ -344,10 +350,19 @@ public enum PageScript {
           } catch (_) {}
         }
 
-        function remainingMinutes() {
+        function formatUnlockDelay() {
           var elapsed = (Date.now() - quotaState.updatedAt) / 1000;
           var left = Math.max(0, quotaState.unlockInSeconds - elapsed);
-          return Math.max(1, Math.ceil(left / 60));
+          var totalMinutes = Math.max(1, Math.ceil(left / 60));
+          var hours = Math.floor(totalMinutes / 60);
+          var minutes = totalMinutes % 60;
+          if (hours <= 0) {
+            return minutes + " min";
+          }
+          if (minutes === 0) {
+            return hours + " hr";
+          }
+          return hours + " hr " + minutes + " min";
         }
 
         function ensureLockOverlay() {
@@ -374,7 +389,7 @@ public enum PageScript {
           var card = document.createElement("div");
           card.style.cssText = "max-width:320px;width:100%;";
           var title = document.createElement("h1");
-          title.textContent = "Hourly limit reached";
+          title.textContent = "Daily limit reached";
           title.style.cssText = "font-size:22px;font-weight:700;margin:0 0 10px 0;";
           var summary = document.createElement("p");
           summary.id = "cleanfeed-quota-summary";
@@ -431,10 +446,10 @@ public enum PageScript {
           var timerEl = document.getElementById("cleanfeed-quota-timer");
           if (summary) {
             summary.textContent = quotaState.viewedCount + " of " + quotaState.limit +
-              " posts viewed in the last hour.";
+              " posts viewed in the last 24 hours.";
           }
           if (timerEl) {
-            timerEl.textContent = "Unlocks in " + remainingMinutes() + " min";
+            timerEl.textContent = "Unlocks in " + formatUnlockDelay();
           }
           if (!countdownTimer) {
             countdownTimer = setInterval(syncQuotaOverlay, 15000);
@@ -445,7 +460,7 @@ public enum PageScript {
           if (!state) { return; }
           quotaState = {
             viewedCount: Number(state.viewedCount || 0),
-            limit: Number(state.limit || \(PostQuota.instagramHourlyLimit)),
+            limit: Number(state.limit || \(PostQuota.instagramDailyLimit)),
             locked: Boolean(state.locked),
             unlockInSeconds: Number(state.unlockInSeconds || 0),
             updatedAt: Date.now()

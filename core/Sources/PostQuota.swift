@@ -1,4 +1,4 @@
-// Tracks unique Instagram post views within a rolling 60-minute quota window.
+// Tracks unique Instagram post views within a rolling 24-hour quota window.
 import Foundation
 
 public struct PostViewEvent: Codable, Equatable, Sendable {
@@ -26,15 +26,15 @@ public struct QuotaSnapshot: Equatable, Sendable {
 }
 
 public struct PostQuota: Equatable, Sendable {
-  public static let instagramHourlyLimit = 50
-  public static let windowSeconds: TimeInterval = 3600
+  public static let instagramDailyLimit = 100
+  public static let windowSeconds: TimeInterval = 86_400
 
   public let limit: Int
   public let windowSeconds: TimeInterval
   public private(set) var events: [PostViewEvent]
 
   public init(
-    limit: Int = PostQuota.instagramHourlyLimit,
+    limit: Int = PostQuota.instagramDailyLimit,
     windowSeconds: TimeInterval = PostQuota.windowSeconds,
     events: [PostViewEvent] = []
   ) {

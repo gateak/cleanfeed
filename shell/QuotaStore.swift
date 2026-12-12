@@ -9,7 +9,7 @@ public final class QuotaStore {
   private var quota: PostQuota
 
   public init(
-    limit: Int = PostQuota.instagramHourlyLimit,
+    limit: Int = PostQuota.instagramDailyLimit,
     defaults: UserDefaults = .standard
   ) {
     self.defaults = defaults
