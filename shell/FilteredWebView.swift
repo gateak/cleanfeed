@@ -16,6 +16,8 @@ public struct FilteredWebView: UIViewRepresentable {
   }
 
   public func makeUIView(context: Context) -> WKWebView {
+    AudioSession.enableBackgroundPlayback()
+
     let userContent = WKUserContentController()
     let script = WKUserScript(
       source: PageScript.source(for: site),
@@ -81,6 +83,22 @@ public struct FilteredWebView: UIViewRepresentable {
 
     func attach(_ webView: WKWebView) {
       self.webView = webView
+      NotificationCenter.default.addObserver(
+        self,
+        selector: #selector(handleEnterBackground),
+        name: UIApplication.didEnterBackgroundNotification,
+        object: nil
+      )
+    }
+
+    @objc func handleEnterBackground() {
+      AudioSession.enableBackgroundPlayback()
+      let script = "window.__cleanfeedResumeBackground && window.__cleanfeedResumeBackground()"
+      webView?.evaluateJavaScript(script, completionHandler: nil)
+      Task { @MainActor [weak self] in
+        try? await Task.sleep(for: .milliseconds(300))
+        _ = try? await self?.webView?.evaluateJavaScript(script)
+      }
     }
 
     @objc func handleRefresh(_ sender: UIRefreshControl) {

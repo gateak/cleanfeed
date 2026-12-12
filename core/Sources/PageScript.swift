@@ -17,6 +17,50 @@ public enum PageScript {
         var openAppPattern = "^(open app|open in app|open instagram|open youtube|" +
           "get the app|use the app|use the instagram app|open in the app)$";
         var openAppText = new RegExp(openAppPattern, "i");
+        var activeVideo = null;
+        var shouldKeepPlaying = false;
+
+        try {
+          Object.defineProperty(document, "hidden", {
+            get: function() { return false; },
+            configurable: true
+          });
+          Object.defineProperty(document, "visibilityState", {
+            get: function() { return "visible"; },
+            configurable: true
+          });
+        } catch (_) {}
+
+        function stopVisibilityEvent(event) {
+          event.stopImmediatePropagation();
+        }
+        document.addEventListener("visibilitychange", stopVisibilityEvent, true);
+        document.addEventListener("webkitvisibilitychange", stopVisibilityEvent, true);
+        window.addEventListener("visibilitychange", stopVisibilityEvent, true);
+        window.addEventListener("webkitvisibilitychange", stopVisibilityEvent, true);
+
+        document.addEventListener("play", function(event) {
+          var target = event.target;
+          if (target && target.tagName === "VIDEO") {
+            activeVideo = target;
+            shouldKeepPlaying = true;
+          }
+        }, true);
+
+        document.addEventListener("pause", function(event) {
+          if (event.target === activeVideo && document.hasFocus()) {
+            shouldKeepPlaying = false;
+          }
+        }, true);
+
+        window.__cleanfeedResumeBackground = function() {
+          if (shouldKeepPlaying && activeVideo && activeVideo.paused) {
+            var playPromise = activeVideo.play();
+            if (playPromise && playPromise.catch) {
+              playPromise.catch(function() {});
+            }
+          }
+        };
 
         function matchesHost(hostname) {
           var lower = (hostname || "").toLowerCase();

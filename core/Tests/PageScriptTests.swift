@@ -14,6 +14,9 @@ final class PageScriptTests: XCTestCase {
       XCTAssertTrue(script.contains("hideOpenAppPrompts"))
       XCTAssertTrue(script.contains("open instagram"))
       XCTAssertTrue(script.contains("apps.apple.com"))
+      XCTAssertTrue(script.contains("visibilityState"))
+      XCTAssertTrue(script.contains("visibilitychange"))
+      XCTAssertTrue(script.contains("__cleanfeedResumeBackground"))
       XCTAssertTrue(script.contains("cleanfeed-style"))
       XCTAssertFalse(script.contains("/" + "*"))
 
