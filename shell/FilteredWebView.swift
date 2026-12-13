@@ -27,8 +27,8 @@ public struct FilteredWebView: UIViewRepresentable {
     userContent.addUserScript(script)
     if site == .instagram {
       userContent.add(
-        WeakQuotaMessageHandler(target: context.coordinator),
-        name: "cleanfeedQuota"
+        WeakBudgetMessageHandler(target: context.coordinator),
+        name: "cleanfeedBudget"
       )
     }
 
@@ -83,12 +83,12 @@ public struct FilteredWebView: UIViewRepresentable {
     WKScriptMessageHandler
   {
     private let site: Site
-    private let quotaStore: QuotaStore?
+    private let budgetStore: BudgetStore?
     private weak var webView: WKWebView?
 
     init(site: Site) {
       self.site = site
-      self.quotaStore = site == .instagram ? QuotaStore() : nil
+      self.budgetStore = site == .instagram ? BudgetStore() : nil
     }
 
     func attach(_ webView: WKWebView) {
@@ -120,8 +120,8 @@ public struct FilteredWebView: UIViewRepresentable {
     }
 
     @objc func handleEnterForeground() {
-      guard let quotaStore else { return }
-      pushQuotaState(quotaStore.snapshot())
+      guard let budgetStore else { return }
+      pushBudgetState(budgetStore.snapshot())
     }
 
     @objc func handleRefresh(_ sender: UIRefreshControl) {
@@ -143,8 +143,7 @@ public struct FilteredWebView: UIViewRepresentable {
       guard let url = navigationAction.request.url else {
         return .allow
       }
-      let isLocked = quotaStore?.snapshot().isLocked ?? false
-      if RoutePolicy.evaluateNavigation(site: site, url: url, isQuotaLocked: isLocked) != .allow {
+      if RoutePolicy.evaluateNavigation(site: site, url: url) != .allow {
         return .cancel
       }
       return .allow
@@ -157,8 +156,7 @@ public struct FilteredWebView: UIViewRepresentable {
       windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
       if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
-        let isLocked = quotaStore?.snapshot().isLocked ?? false
-        if RoutePolicy.evaluateNavigation(site: site, url: url, isQuotaLocked: isLocked) == .allow {
+        if RoutePolicy.evaluateNavigation(site: site, url: url) == .allow {
           webView.load(navigationAction.request)
         }
       }
@@ -167,8 +165,8 @@ public struct FilteredWebView: UIViewRepresentable {
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation?) {
       webView.scrollView.refreshControl?.endRefreshing()
-      if let quotaStore {
-        pushQuotaState(quotaStore.snapshot())
+      if let budgetStore {
+        pushBudgetState(budgetStore.snapshot())
       }
     }
 
@@ -192,20 +190,21 @@ public struct FilteredWebView: UIViewRepresentable {
       _ userContentController: WKUserContentController,
       didReceive message: WKScriptMessage
     ) {
-      guard let quotaStore,
+      guard let budgetStore,
         let payload = message.body as? [String: Any],
-        let postID = payload["id"] as? String
+        let seconds = payload["seconds"] as? Double
       else {
         return
       }
-      let snapshot = quotaStore.record(postID: postID)
-      pushQuotaState(snapshot)
+      let snapshot = budgetStore.recordUsage(seconds: seconds)
+      pushBudgetState(snapshot)
     }
 
-    private func pushQuotaState(_ snapshot: QuotaSnapshot) {
+    private func pushBudgetState(_ snapshot: BudgetSnapshot) {
       let payload: [String: Any] = [
-        "viewedCount": snapshot.viewedCount,
-        "limit": snapshot.limit,
+        "usedSeconds": snapshot.usedSeconds,
+        "allowSeconds": snapshot.allowSeconds,
+        "remainingSeconds": snapshot.remainingSeconds,
         "locked": snapshot.isLocked,
         "unlockInSeconds": snapshot.unlockInSeconds,
       ]
@@ -214,14 +213,14 @@ public struct FilteredWebView: UIViewRepresentable {
       else {
         return
       }
-      let call = "window.__cleanfeedSetQuota && window.__cleanfeedSetQuota(\(json))"
+      let call = "window.__cleanfeedSetBudget && window.__cleanfeedSetBudget(\(json))"
       webView?.evaluateJavaScript(call, completionHandler: nil)
     }
   }
 }
 
 @MainActor
-private final class WeakQuotaMessageHandler: NSObject, WKScriptMessageHandler {
+private final class WeakBudgetMessageHandler: NSObject, WKScriptMessageHandler {
   private weak var target: (any WKScriptMessageHandler)?
 
   init(target: any WKScriptMessageHandler) {

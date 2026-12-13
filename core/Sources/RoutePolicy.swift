@@ -8,7 +8,6 @@ public enum BlockReason: String, Equatable, Sendable {
   case instagramReelsPage
   case instagramClipsAPI
   case instagramReelsGraphQL
-  case instagramQuotaExceeded
   case externalAppRedirect
 }
 
@@ -20,13 +19,6 @@ public enum Verdict: Equatable, Sendable {
 public enum RoutePolicy {
   private static let allowedSchemes: Set<String> = ["http", "https", "about", "blob", "data"]
   private static let appStoreHosts: Set<String> = ["apps.apple.com", "itunes.apple.com"]
-  private static let instagramExemptPrefixes: Set<String> = [
-    "direct",
-    "stories",
-    "accounts",
-    "challenge",
-    "oauth",
-  ]
 
   public static let youtubeBrowsePath = "/youtubei/v1/browse"
   public static let youtubeShortsMarker = "feshorts"
@@ -50,22 +42,15 @@ public enum RoutePolicy {
     "polaris_clips",
   ]
 
-  public static func isInstagramQuotaExempt(url: URL) -> Bool {
+  public static func isInstagramFeedPath(url: URL) -> Bool {
     guard let host = url.host?.lowercased(), isInstagramHost(host) else {
-      return true
-    }
-    let segments = normalizedSegments(from: url)
-    guard let first = segments.first else {
       return false
     }
-    return instagramExemptPrefixes.contains(first)
+    let segments = normalizedSegments(from: url)
+    return segments.isEmpty || segments.first == "explore"
   }
 
-  public static func evaluateNavigation(
-    site: Site,
-    url: URL,
-    isQuotaLocked: Bool = false
-  ) -> Verdict {
+  public static func evaluateNavigation(site: Site, url: URL) -> Verdict {
     if let scheme = url.scheme?.lowercased(), !allowedSchemes.contains(scheme) {
       return .block(.externalAppRedirect)
     }
@@ -83,11 +68,7 @@ public enum RoutePolicy {
     case .youtube:
       return evaluateYouTubeNavigation(host: host, segments: segments)
     case .instagram:
-      return evaluateInstagramNavigation(
-        host: host,
-        segments: segments,
-        isQuotaLocked: isQuotaLocked
-      )
+      return evaluateInstagramNavigation(host: host, segments: segments)
     }
   }
 
@@ -134,11 +115,7 @@ public enum RoutePolicy {
     return .allow
   }
 
-  private static func evaluateInstagramNavigation(
-    host: String,
-    segments: [String],
-    isQuotaLocked: Bool
-  ) -> Verdict {
+  private static func evaluateInstagramNavigation(host: String, segments: [String]) -> Verdict {
     guard isInstagramHost(host) else {
       return .allow
     }
@@ -150,9 +127,6 @@ public enum RoutePolicy {
     }
     if segments.starts(with: ["api", "v1", "clips"]) {
       return .block(.instagramClipsAPI)
-    }
-    if isQuotaLocked, segments.first == "explore" {
-      return .block(.instagramQuotaExceeded)
     }
     return .allow
   }
