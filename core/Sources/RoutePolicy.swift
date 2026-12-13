@@ -29,17 +29,12 @@ public enum RoutePolicy {
     "reelstab",
     "clips_home",
     "xdt_api__v1__clips__home_connection",
+    "xdt_api__v1__clips__chained",
     "clips_tab_desktop",
     "usepolarisclips",
-    "xdt_api__v1__clips",
     "clips_chain",
     "chained_clips",
     "clipsviewer",
-    "clips_connected",
-    "clips_discover",
-    "clips_feed",
-    "clips_audio",
-    "polaris_clips",
   ]
 
   public static func isInstagramFeedPath(url: URL) -> Bool {
@@ -82,24 +77,40 @@ public enum RoutePolicy {
       return .allow
     }
     let path = normalizedPath(from: url)
-    let lowerBody = body.lowercased()
 
     switch site {
     case .youtube:
       if isYouTubeHost(host), path == youtubeBrowsePath,
-        lowerBody.contains(youtubeShortsMarker)
+        body.lowercased().contains(youtubeShortsMarker)
       {
         return .block(.youtubeShortsBrowse)
       }
       return .allow
     case .instagram:
+      let target = extractOperationTarget(from: body)
       if isInstagramHost(host), instagramGraphQLPaths.contains(path),
-        instagramGraphQLMarkers.contains(where: { lowerBody.contains($0) })
+        instagramGraphQLMarkers.contains(where: { target.contains($0) })
       {
         return .block(.instagramReelsGraphQL)
       }
       return .allow
     }
+  }
+
+  private static func extractOperationTarget(from body: String) -> String {
+    if let range = body.range(of: "fb_api_req_friendly_name=") {
+      let after = body[range.upperBound...]
+      let value = after.split(separator: "&", maxSplits: 1).first ?? ""
+      let decoded = String(value).removingPercentEncoding ?? String(value)
+      return decoded.lowercased()
+    }
+    if let data = body.data(using: .utf8),
+      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let opName = json["operationName"] as? String
+    {
+      return opName.lowercased()
+    }
+    return body.lowercased()
   }
 
   private static func evaluateYouTubeNavigation(host: String, segments: [String]) -> Verdict {

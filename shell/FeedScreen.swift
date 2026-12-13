@@ -16,7 +16,6 @@ public struct FeedScreen: View {
         .ignoresSafeArea()
       FilteredWebView(site: site)
         .ignoresSafeArea(.container, edges: .bottom)
-        .ignoresSafeArea(.keyboard)
     }
   }
 }

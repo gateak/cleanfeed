@@ -78,6 +78,9 @@ final class RoutePolicyTests: XCTestCase {
     let reelsQuery = "fb_api_req_friendly_name=PolarisClipsTabRootQuery&variables=%7B%7D"
     let chainedQuery =
       "fb_api_req_friendly_name=PolarisClipsViewerQuery&doc=xdt_api__v1__clips__chained_clips"
+    let dmWithClipsTextQuery =
+      "fb_api_req_friendly_name=PolarisDirectSendMessage&variables=%7B%22text%22%3A"
+      + "%22polarisclips+clips_chain%22%7D"
     let feedQuery = "fb_api_req_friendly_name=PolarisHomeFeedPaginationQuery&variables=%7B%7D"
     let storiesQuery =
       "fb_api_req_friendly_name=PolarisStoriesV3ReelPageGalleryQuery&variables=%7B%7D"
@@ -90,6 +93,10 @@ final class RoutePolicyTests: XCTestCase {
     XCTAssertEqual(
       RoutePolicy.evaluateRequest(site: .instagram, url: graphURL, body: chainedQuery),
       .block(.instagramReelsGraphQL)
+    )
+    XCTAssertEqual(
+      RoutePolicy.evaluateRequest(site: .instagram, url: graphURL, body: dmWithClipsTextQuery),
+      .allow
     )
     XCTAssertEqual(
       RoutePolicy.evaluateRequest(site: .instagram, url: graphURL, body: feedQuery),

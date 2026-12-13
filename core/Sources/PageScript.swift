@@ -4,6 +4,7 @@ import Foundation
 public enum PageScript {
   public static func source(for site: Site) -> String {
     let config = siteConfig(for: site)
+    let backgroundSnippet = site == .youtube ? youtubeBackgroundPlayScript() : ""
     let budgetSnippet = site == .instagram ? instagramFeedBudgetScript() : ""
     return """
       (function() {
@@ -18,53 +19,11 @@ public enum PageScript {
         var openAppPattern = "^(open app|open in app|open instagram|open youtube|" +
           "get the app|use the app|use the instagram app|open in the app)$";
         var openAppText = new RegExp(openAppPattern, "i");
-        var activeVideo = null;
-        var shouldKeepPlaying = false;
         var onRouteChanged = function() {};
         var isBudgetBlockedRequest = function() { return false; };
+        var domTimer = null;
 
-        try {
-          Object.defineProperty(document, "hidden", {
-            get: function() { return false; },
-            configurable: true
-          });
-          Object.defineProperty(document, "visibilityState", {
-            get: function() { return "visible"; },
-            configurable: true
-          });
-        } catch (_) {}
-
-        function stopVisibilityEvent(event) {
-          event.stopImmediatePropagation();
-        }
-        document.addEventListener("visibilitychange", stopVisibilityEvent, true);
-        document.addEventListener("webkitvisibilitychange", stopVisibilityEvent, true);
-        window.addEventListener("visibilitychange", stopVisibilityEvent, true);
-        window.addEventListener("webkitvisibilitychange", stopVisibilityEvent, true);
-
-        document.addEventListener("play", function(event) {
-          var target = event.target;
-          if (target && target.tagName === "VIDEO") {
-            activeVideo = target;
-            shouldKeepPlaying = true;
-          }
-        }, true);
-
-        document.addEventListener("pause", function(event) {
-          if (event.target === activeVideo && document.hasFocus()) {
-            shouldKeepPlaying = false;
-          }
-        }, true);
-
-        window.__cleanfeedResumeBackground = function() {
-          if (shouldKeepPlaying && activeVideo && activeVideo.paused) {
-            var playPromise = activeVideo.play();
-            if (playPromise && playPromise.catch) {
-              playPromise.catch(function() {});
-            }
-          }
-        };
-
+      \(backgroundSnippet)
         function matchesHost(hostname) {
           var lower = (hostname || "").toLowerCase();
           return lower === hostSuffix || lower.endsWith("." + hostSuffix);
@@ -137,11 +96,32 @@ public enum PageScript {
           return false;
         }
 
+        function extractOperationTarget(bodyText) {
+          var match = /(?:^|&)fb_api_req_friendly_name=([^&]+)/i.exec(bodyText);
+          if (match && match[1]) {
+            try {
+              return decodeURIComponent(match[1].replace(/\\+/g, " ")).toLowerCase();
+            } catch (_) {
+              return match[1].toLowerCase();
+            }
+          }
+          var trimmed = bodyText.trim();
+          if (trimmed.charAt(0) === "{") {
+            try {
+              var parsed = JSON.parse(trimmed);
+              if (parsed && typeof parsed.operationName === "string") {
+                return parsed.operationName.toLowerCase();
+              }
+            } catch (_) {}
+          }
+          return bodyText.toLowerCase();
+        }
+
         function hasBlockedMarker(bodyText) {
           if (typeof bodyText !== "string" || !bodyText) { return false; }
-          var lower = bodyText.toLowerCase();
+          var target = extractOperationTarget(bodyText);
           for (var j = 0; j < bodyMarkers.length; j++) {
-            if (lower.indexOf(bodyMarkers[j]) !== -1) { return true; }
+            if (target.indexOf(bodyMarkers[j]) !== -1) { return true; }
           }
           return false;
         }
@@ -202,6 +182,17 @@ public enum PageScript {
           hideOpenAppPrompts();
         }
 
+        function runDomPass() {
+          domTimer = null;
+          hideDynamicElements();
+          onRouteChanged();
+        }
+
+        function scheduleDomPass() {
+          if (domTimer !== null) { return; }
+          domTimer = setTimeout(runDomPass, 150);
+        }
+
         function guardLocation() {
           if (isBlockedURL(window.location.href)) {
             window.location.replace("/");
@@ -215,6 +206,7 @@ public enum PageScript {
           }
           var out = origPush.apply(this, arguments);
           onRouteChanged();
+          scheduleDomPass();
           return out;
         };
 
@@ -225,12 +217,14 @@ public enum PageScript {
           }
           var out = origReplace.apply(this, arguments);
           onRouteChanged();
+          scheduleDomPass();
           return out;
         };
 
         window.addEventListener("popstate", function() {
           guardLocation();
           onRouteChanged();
+          scheduleDomPass();
         });
 
         document.addEventListener("click", function(event) {
@@ -304,15 +298,61 @@ public enum PageScript {
         guardLocation();
         injectStyle();
         if (document.documentElement) {
-          var observer = new MutationObserver(hideDynamicElements);
+          var observer = new MutationObserver(scheduleDomPass);
           observer.observe(document.documentElement, { childList: true, subtree: true });
         }
-        document.addEventListener("DOMContentLoaded", function() {
-          hideDynamicElements();
-          onRouteChanged();
-        });
+        document.addEventListener("DOMContentLoaded", runDomPass);
       })();
       """
+  }
+
+  private static func youtubeBackgroundPlayScript() -> String {
+    """
+        var activeVideo = null;
+        var shouldKeepPlaying = false;
+
+        try {
+          Object.defineProperty(document, "hidden", {
+            get: function() { return false; },
+            configurable: true
+          });
+          Object.defineProperty(document, "visibilityState", {
+            get: function() { return "visible"; },
+            configurable: true
+          });
+        } catch (_) {}
+
+        function stopVisibilityEvent(event) {
+          event.stopImmediatePropagation();
+        }
+        document.addEventListener("visibilitychange", stopVisibilityEvent, true);
+        document.addEventListener("webkitvisibilitychange", stopVisibilityEvent, true);
+        window.addEventListener("visibilitychange", stopVisibilityEvent, true);
+        window.addEventListener("webkitvisibilitychange", stopVisibilityEvent, true);
+
+        document.addEventListener("play", function(event) {
+          var target = event.target;
+          if (target && target.tagName === "VIDEO") {
+            activeVideo = target;
+            shouldKeepPlaying = true;
+          }
+        }, true);
+
+        document.addEventListener("pause", function(event) {
+          if (event.target === activeVideo && document.hasFocus()) {
+            shouldKeepPlaying = false;
+          }
+        }, true);
+
+        window.__cleanfeedResumeBackground = function() {
+          if (shouldKeepPlaying && activeVideo && activeVideo.paused) {
+            var playPromise = activeVideo.play();
+            if (playPromise && playPromise.catch) {
+              playPromise.catch(function() {});
+            }
+          }
+        };
+    """
   }
 
   private static func instagramFeedBudgetScript() -> String {
@@ -328,6 +368,7 @@ public enum PageScript {
           };
           var budgetFeedPathPattern = /^\\/api\\/v1\\/(feed\\/timeline|discover\\/topical_explore)/i;
           var budgetMarkers = ["feedtimeline", "polarisfeed", "exploregrid", "topical_explore"];
+          var budgetUiActive = false;
           var countdownTimer = null;
 
           function isHomeFeedPath(pathname) {
@@ -443,13 +484,15 @@ public enum PageScript {
           }
 
           function syncFeedBudgetUI() {
-            var existingNotice = document.getElementById("cleanfeed-budget-notice");
             var p = window.location.pathname;
             var shouldHideHome = budgetState.locked && isHomeFeedPath(p);
             var shouldHideExplore = budgetState.locked && isOnLockedExplore();
 
             if (!shouldHideHome && !shouldHideExplore) {
+              if (!budgetUiActive) { return; }
+              budgetUiActive = false;
               restoreBudgetHiddenElements();
+              var existingNotice = document.getElementById("cleanfeed-budget-notice");
               if (existingNotice) { existingNotice.remove(); }
               if (countdownTimer) {
                 clearInterval(countdownTimer);
@@ -458,6 +501,7 @@ public enum PageScript {
               return;
             }
 
+            budgetUiActive = true;
             if (shouldHideHome) {
               pauseFeedVideos("main article video");
               hideWithBudgetFlag(document.querySelectorAll("main article"));
@@ -512,9 +556,9 @@ public enum PageScript {
             if (budgetFeedPathPattern.test(parsed.pathname)) { return true; }
             var text = extractBodyText(body);
             if (!text || !isBlockedAPIPath(rawUrl)) { return false; }
-            var lower = text.toLowerCase();
+            var target = extractOperationTarget(text);
             for (var i = 0; i < budgetMarkers.length; i++) {
-              if (lower.indexOf(budgetMarkers[i]) !== -1) { return true; }
+              if (target.indexOf(budgetMarkers[i]) !== -1) { return true; }
             }
             return false;
           };
@@ -529,35 +573,29 @@ public enum PageScript {
           }
 
           function lockReelScrollers() {
-            if (/^\\/stories(\\/|$)/i.test(window.location.pathname)) { return; }
+            var path = window.location.pathname;
+            if (/^\\/stories(\\/|$)/i.test(path)) { return; }
+            var isReelOrDirect = /^\\/(direct|reels?)(\\/|$)/i.test(path);
             var dialogs = document.querySelectorAll("div[role=\\"dialog\\"]");
             for (var i = 0; i < dialogs.length; i++) {
               var dialog = dialogs[i];
               if (
                 !dialog.querySelector("video") ||
-                dialog.querySelector("input, textarea, [contenteditable]")
+                dialog.querySelector("form, input, textarea, [contenteditable]")
               ) {
                 continue;
               }
-              dialog.setAttribute("data-cleanfeed-reel-lock", "1");
               var inner = dialog.querySelectorAll("div, section, main");
               for (var j = 0; j < inner.length; j++) {
                 var box = inner[j];
-                if (box.querySelector("form, textarea, input")) { continue; }
-                if (box.scrollHeight > box.clientHeight + 20) {
+                if (box.getAttribute("data-cleanfeed-reel-lock") === "1") { continue; }
+                if (box.querySelector("form, input, textarea, [contenteditable]")) { continue; }
+                var snap = window.getComputedStyle(box).scrollSnapType || "";
+                var isVerticalSnap = /^(y|block)\\b/i.test(snap);
+                if (isVerticalSnap || (isReelOrDirect && box.scrollHeight > box.clientHeight + 20)) {
+                  dialog.setAttribute("data-cleanfeed-reel-lock", "1");
                   applyReelLockStyles(box);
                 }
-              }
-            }
-            var containers = document.querySelectorAll("div, section, main");
-            for (var k = 0; k < containers.length; k++) {
-              var node = containers[k];
-              if (node.getAttribute("data-cleanfeed-reel-lock") === "1") { continue; }
-              if (!node.querySelector("video")) { continue; }
-              if (node.querySelector("input, textarea, [contenteditable]")) { continue; }
-              var snap = window.getComputedStyle(node).scrollSnapType || "";
-              if (snap.indexOf("y") !== -1) {
-                applyReelLockStyles(node);
               }
             }
           }
@@ -565,13 +603,7 @@ public enum PageScript {
           function isInsideLockedReel(target) {
             if (!target || !target.closest) { return false; }
             if (target.closest("form, textarea, input, [contenteditable]")) { return false; }
-            if (target.closest("[data-cleanfeed-reel-lock=\\"1\\"]")) { return true; }
-            var dialog = target.closest("div[role=\\"dialog\\"]");
-            return Boolean(
-              dialog &&
-                dialog.querySelector("video") &&
-                !dialog.querySelector("input, textarea, [contenteditable]")
-            );
+            return Boolean(target.closest("[data-cleanfeed-reel-lock=\\"1\\"]"));
           }
 
           function stopReelScroll(event) {
@@ -593,14 +625,6 @@ public enum PageScript {
             syncFeedBudgetUI();
             lockReelScrollers();
           };
-
-          if (document.documentElement) {
-            var budgetDomObserver = new MutationObserver(function() {
-              syncFeedBudgetUI();
-              lockReelScrollers();
-            });
-            budgetDomObserver.observe(document.documentElement, { childList: true, subtree: true });
-          }
           onRouteChanged();
       """
   }
@@ -623,6 +647,9 @@ public enum PageScript {
       "a[href*=\"apps.apple.com\"]",
       "a[href*=\"itunes.apple.com\"]",
     ]
+    let inputZoomFix =
+      "input[type=\"text\"],input[type=\"search\"],textarea{font-size:16px!important;}"
+    let overscrollFix = "html,body{overscroll-behavior-x:none;}"
     switch site {
     case .youtube:
       let css =
@@ -653,14 +680,12 @@ public enum PageScript {
         "a[href*=\"/shorts/\"]",
         "a[href$=\"/shorts\"]",
       ].joined(separator: ",")
-      let inputZoomFix =
-        "input,textarea{font-size:16px!important;}html,body{overscroll-behavior-x:none;}"
       return SiteConfig(
         hostSuffixLiteral: jsonString("youtube.com"),
         pathRegexArrayLiteral: "[/^\\/shorts(\\/|$)/,/^\\/youtubei\\/v1\\/reel(\\/|$)/]",
         apiPathLiteral: jsonStringArray([RoutePolicy.youtubeBrowsePath]),
         bodyMarkersArrayLiteral: jsonStringArray([RoutePolicy.youtubeShortsMarker]),
-        cssLiteral: jsonString("\(css){display:none!important;}\(inputZoomFix)"),
+        cssLiteral: jsonString("\(css){display:none!important;}\(inputZoomFix)\(overscrollFix)"),
         domSelectorLiteral: jsonString(selectors)
       )
     case .instagram:
@@ -692,14 +717,12 @@ public enum PageScript {
         "/^\\/[^\\/]+\\/reels?(\\/|$)/",
         "/^\\/api\\/v1\\/clips(\\/|$)/",
       ].joined(separator: ",")
-      let inputZoomFix =
-        "input,textarea{font-size:16px!important;}html,body{overscroll-behavior-x:none;}"
       return SiteConfig(
         hostSuffixLiteral: jsonString("instagram.com"),
         pathRegexArrayLiteral: "[\(igRegexes)]",
         apiPathLiteral: jsonStringArray(RoutePolicy.instagramGraphQLPaths),
         bodyMarkersArrayLiteral: jsonStringArray(RoutePolicy.instagramGraphQLMarkers),
-        cssLiteral: jsonString("\(css){display:none!important;}\(inputZoomFix)"),
+        cssLiteral: jsonString("\(css){display:none!important;}\(inputZoomFix)\(overscrollFix)"),
         domSelectorLiteral: jsonString(selectors)
       )
     }
