@@ -18,6 +18,7 @@ final class PageScriptTests: XCTestCase {
       XCTAssertTrue(script.contains("visibilitychange"))
       XCTAssertTrue(script.contains("__cleanfeedResumeBackground"))
       XCTAssertTrue(script.contains("cleanfeed-style"))
+      XCTAssertTrue(script.contains("font-size:16px"))
       XCTAssertFalse(script.contains("/" + "*"))
 
       for line in script.split(separator: "\n") {
@@ -45,5 +46,6 @@ final class PageScriptTests: XCTestCase {
     XCTAssertTrue(instagram.contains("lockReelScrollers"))
     XCTAssertTrue(instagram.contains("scrollSnapType"))
     XCTAssertTrue(instagram.contains("data-cleanfeed-reel-lock"))
+    XCTAssertTrue(instagram.contains("input, textarea, [contenteditable]"))
   }
 }

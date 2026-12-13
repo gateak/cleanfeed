@@ -533,7 +533,12 @@ public enum PageScript {
             var dialogs = document.querySelectorAll("div[role=\\"dialog\\"]");
             for (var i = 0; i < dialogs.length; i++) {
               var dialog = dialogs[i];
-              if (!dialog.querySelector("video")) { continue; }
+              if (
+                !dialog.querySelector("video") ||
+                dialog.querySelector("input, textarea, [contenteditable]")
+              ) {
+                continue;
+              }
               dialog.setAttribute("data-cleanfeed-reel-lock", "1");
               var inner = dialog.querySelectorAll("div, section, main");
               for (var j = 0; j < inner.length; j++) {
@@ -549,6 +554,7 @@ public enum PageScript {
               var node = containers[k];
               if (node.getAttribute("data-cleanfeed-reel-lock") === "1") { continue; }
               if (!node.querySelector("video")) { continue; }
+              if (node.querySelector("input, textarea, [contenteditable]")) { continue; }
               var snap = window.getComputedStyle(node).scrollSnapType || "";
               if (snap.indexOf("y") !== -1) {
                 applyReelLockStyles(node);
@@ -561,7 +567,11 @@ public enum PageScript {
             if (target.closest("form, textarea, input, [contenteditable]")) { return false; }
             if (target.closest("[data-cleanfeed-reel-lock=\\"1\\"]")) { return true; }
             var dialog = target.closest("div[role=\\"dialog\\"]");
-            return Boolean(dialog && dialog.querySelector("video"));
+            return Boolean(
+              dialog &&
+                dialog.querySelector("video") &&
+                !dialog.querySelector("input, textarea, [contenteditable]")
+            );
           }
 
           function stopReelScroll(event) {
@@ -643,12 +653,14 @@ public enum PageScript {
         "a[href*=\"/shorts/\"]",
         "a[href$=\"/shorts\"]",
       ].joined(separator: ",")
+      let inputZoomFix =
+        "input,textarea{font-size:16px!important;}html,body{overscroll-behavior-x:none;}"
       return SiteConfig(
         hostSuffixLiteral: jsonString("youtube.com"),
         pathRegexArrayLiteral: "[/^\\/shorts(\\/|$)/,/^\\/youtubei\\/v1\\/reel(\\/|$)/]",
         apiPathLiteral: jsonStringArray([RoutePolicy.youtubeBrowsePath]),
         bodyMarkersArrayLiteral: jsonStringArray([RoutePolicy.youtubeShortsMarker]),
-        cssLiteral: jsonString("\(css){display:none!important;}"),
+        cssLiteral: jsonString("\(css){display:none!important;}\(inputZoomFix)"),
         domSelectorLiteral: jsonString(selectors)
       )
     case .instagram:
@@ -680,12 +692,14 @@ public enum PageScript {
         "/^\\/[^\\/]+\\/reels?(\\/|$)/",
         "/^\\/api\\/v1\\/clips(\\/|$)/",
       ].joined(separator: ",")
+      let inputZoomFix =
+        "input,textarea{font-size:16px!important;}html,body{overscroll-behavior-x:none;}"
       return SiteConfig(
         hostSuffixLiteral: jsonString("instagram.com"),
         pathRegexArrayLiteral: "[\(igRegexes)]",
         apiPathLiteral: jsonStringArray(RoutePolicy.instagramGraphQLPaths),
         bodyMarkersArrayLiteral: jsonStringArray(RoutePolicy.instagramGraphQLMarkers),
-        cssLiteral: jsonString("\(css){display:none!important;}"),
+        cssLiteral: jsonString("\(css){display:none!important;}\(inputZoomFix)"),
         domSelectorLiteral: jsonString(selectors)
       )
     }
